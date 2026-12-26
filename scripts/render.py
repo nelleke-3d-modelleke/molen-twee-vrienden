@@ -70,7 +70,7 @@ def mat(k):
         q.zet(b.inputs['Base Color'],q.meng(glas,q.meng(koz,muur,(*lin([.86,.85,.80]),1)),(*lin([.12,.14,.15]),1))); q.zet(b.inputs['Roughness'],q.rek(glas,0,1,.85,.08))
     elif k in('dakrood','dakplat'):
         oi=q.n('ShaderNodeAttribute',attribute_name='pand').outputs[2]; q.zet(b.inputs['Base Color'],q.hsv(rgba(k),.5,q.rek(q.n('ShaderNodeMath',{0:q.maal(oi,13.7)},operation='FRACT').outputs[0],0,1,.35,1.1),q.maal(vlek,q.rek(oi,0,1,.7,1.15)))); w=q.n('ShaderNodeTexWave',{'Vector':q.pos.outputs['Position'],'Scale':1.2},bands_direction='Z'); q.bult(w.outputs[1],.5,.05)
-    elif k.startswith('blad') or k in('haagblad','olijfgroen','perk','steel','herfst','olijf'):
+    elif k.startswith(('blad','gras0','gras1','gras2','gras3')) or k in('haagblad','olijfgroen','perk','steel','herfst','olijf'):
         q.zet(b.inputs['Base Color'],q.hsv(rgba(k),q.rek(isl,0,1,.48,.52),1.,q.rek(isl,0,1,.6,1.4))); b.inputs['Roughness'].default_value=.55; b.inputs['Transmission Weight'].default_value=.0; b.inputs['Subsurface Weight'].default_value=.0
     elif k in('trottoir','fietspad','asfalt','staaldonker','beschot','zink','zinkdonker','gwit','gbeige','cement','blind','leer','leer0','leer1','leer2','trede','hardbruin','gevelw','creme','plint','zandsteen','lijst','voeg','bruin','grijssteen','beeldsteen','koper','bronsgroen','tuinsteen','bakvoeg','hardsteen','zuilsteen','steendonker','pleister','zinkx','lood','loodwit','rbakmuur'):
         reg=q.rek(q.n('ShaderNodeTexNoise',{'Vector':q.n('ShaderNodeVectorMath',{0:q.pos.outputs['Position'],1:(2.2,2.2,.25)},operation='MULTIPLY').outputs[0],'Scale':1.6,'Detail':8,'Roughness':.65}).outputs[0],.35,.72,1.05,.72 if k not in('pleister','gwit','gbeige') else .93)   # lekstrepen
@@ -83,6 +83,7 @@ def obj(naam,v,f,k,mats=None,attr=None):
     if attr is not None: at=me.attributes.new('pand','FLOAT','FACE'); at.data.foreach_set('value',np.asarray(attr,np.float32))
     for m in (mats if mats is not None else [np.eye(4)]): o=bpy.data.objects.new(naam,me); o.matrix_world=Matrix(np.asarray(m).tolist()); sc.collection.objects.link(o)
     return me
+GAZON=(20.,1300,.045,.15,.0032); MIDDEN=(0.,0.)      # straal, sprieten per tegel, laagste en hoogste spriet, halve breedte (m)
 Z=np.load(R+'/renders/scene.npz'); GLAD=('Belt','Kap','Zeil','Vlag','Romp - band','Askop','Mul','rond')
 for i,(naam,k) in enumerate(json.loads(str(Z['meta']))):
     v,f=Z['v%d'%i]/1000,Z['f%d'%i]
@@ -122,6 +123,53 @@ if not A.kaal:
         q=t[kk==j]; obj('buurt '+k,q.reshape(-1,3),np.arange(len(q)*3).reshape(-1,3),k,attr=tint[ii[kk==j]])
     W_=np.load(R+'/scripts/lokaal/bomen.npy'); W_=W_[np.linalg.norm(W_[:,:2]-np.array(pos[:2]),axis=1)>W_[:,2]*.3+1.5]; W_=W_[(np.hypot(W_[:,0],W_[:,1])>17.5)|(W_[:,2]>5.5)&(np.hypot(W_[:,0]+3.2,W_[:,1]+10.5)>7)]      # bomen uit de laserhoogte
     for j,k in enumerate(('blad','blad2','olijf')): boom('boom %d'%j,10.,3.1,[rot(i*1.7+j,b[2]/10.,b[0],b[1],b[3]-.1) for i,b in enumerate(W_[j::3])],k,30000,.115)
+    # gras zoals bij Villa Meilust: echte sprieten in tegels, die met de helling meelopen; alleen waar gras de bovenste laag is
+    from mathutils.bvhtree import BVHTree
+    VV=[];FF=[];GR=[];n_=0
+    def erbij(v,f,g):
+        global n_
+        f=np.asarray(f); f=np.concatenate([f[:,[0,1,2]],f[:,[0,2,3]]]) if f.shape[1]==4 else f; VV.append(np.asarray(v,float)); FF.append(f+n_); GR.append(np.full(len(f),g)); n_+=len(v)
+    for i,(naam,k) in enumerate(json.loads(str(Z['meta']))):
+        if naam.startswith(('Wiek','Askop','Molenas','Kap','Staart','Schoor','Schoren','Spruit','Baard','Voorkant','Begroeiing','Haag','Straal','Water over','Vlag','Vlaggen','Draak','Kroon','Hek','Toren','Bloem','Kikker')) or len(Z['m%d'%i])>60 or not len(Z['f%d'%i]): continue
+        for m in Z['m%d'%i]: erbij(Z['v%d'%i]/1000@m[:3,:3].T+m[:3,3]/1000,Z['f%d'%i],k=='gras')
+    for o_ in [o_ for o_ in bpy.data.objects if o_.name.split('.')[0] in('ver','weg') or o_.name.startswith('buurt')]:
+        me=o_.data; v=np.empty(len(me.vertices)*3,np.float32); me.vertices.foreach_get('co',v); f=np.empty(len(me.loops),np.int32); me.loops.foreach_get('vertex_index',f); erbij(v.reshape(-1,3),f.reshape(len(me.polygons),-1),o_.name.startswith('ver'))
+    GR=np.concatenate(GR); BV=BVHTree.FromPolygons(np.concatenate(VV).tolist(),np.concatenate(FF).tolist())
+    zicht=np.array(doel,float)-np.array(pos,float); zicht=zicht[:2]/np.linalg.norm(zicht[:2])
+    def raak(x_,y_): h_=BV.ray_cast(Vector((x_,y_,60.)),Vector((0,0,-1))); return (h_[0].z,h_[1]) if h_[0] is not None and GR[h_[2]] and abs(h_[1].z)>.22 else None
+    def spriet(n,b_,h0,h1,w):
+        p=np.c_[rng.uniform(-b_/2,b_/2,(n,2)),np.zeros(n)]; t=rng.uniform(0,6.28,n); d=np.c_[np.cos(t),np.sin(t),np.zeros(n)]; u=np.c_[-np.sin(t),np.cos(t),np.zeros(n)]*(w*rng.uniform(.7,1.3,n))[:,None]; H_=rng.uniform(h0,h1,n)[:,None]; ne=rng.uniform(.1,.75,n)[:,None]*H_; q=np.array([0,0,1.]); m=p+q*H_*.6+d*ne*.35; e=p+q*H_+d*ne
+        v=np.stack([p-u,p+u,m+u*.8,m-u*.8,e],1).reshape(-1,3); i=np.arange(n)[:,None]*5; f=np.concatenate([i+[0,1,2],i+[0,2,3],i+[3,2,4]]); return v,f
+    K.update(gras0=[.27,.36,.13],gras1=[.33,.41,.16],gras2=[.22,.31,.11],gras3=[.44,.44,.22],madelief=[.93,.92,.88]); O2=np.array(MIDDEN,float); HM={}
+    def hoek_(x_,y_):
+        s_=(round(x_*16),round(y_*16))
+        if s_ not in HM: HM[s_]=raak(x_,y_)
+        return HM[s_]
+    def tegels(st,r_min,r_max,r_cam):
+        x_,y_=np.meshgrid(np.arange(-round(r_max/st)*st,r_max+.01,st),np.arange(-round(r_max/st)*st,r_max+.01,st)); x_=x_.ravel()+O2[0]; y_=y_.ravel()+O2[1]; r_=np.hypot(x_-O2[0],y_-O2[1]); dx_,dy_=x_-pos[0],y_-pos[1]; c_=np.hypot(dx_,dy_); vz=(dx_*zicht[0]+dy_*zicht[1])/np.maximum(c_,.1); ok=(r_>=r_min)&(r_<r_max)&(c_<r_cam)&((vz>.35)|(c_<4)|(pos[2]>8)); vol=[];rand=[]
+        for a,b in zip(x_[ok],y_[ok]):
+            m=hoek_(a,b); q=[hoek_(a+i_*st/2,b+j_*st/2) for i_ in(-1,1) for j_ in(-1,1)]
+            if m and all(q) and max(abs(t[0]-(m[0]-(m[1].x*i_+m[1].y*j_)*st/2/m[1].z)) for t,(i_,j_) in zip(q,[(i_,j_) for i_ in(-1,1) for j_ in(-1,1)]))<.10*max(st,.6): vol.append((a,b,m))
+            elif m or any(q): rand.append((a,b))
+        return vol,rand
+    def zet_(naam,T_,st,n,h0,h1,w):
+        for j_ in range(3):
+            ms=[]
+            for a,b,(z_,no_) in T_[j_::3]: s_=np.eye(4); s_[2,0]=-no_.x/no_.z; s_[2,1]=-no_.y/no_.z; s_[:3,3]=(a,b,z_-.004); ms.append(s_@rot(math.pi/2*rng.integers(0,4)))
+            if ms: [obj('gras',*spriet(max(3,int(n*fr)),st*1.12,h0,h1*hf,w),k_,ms) for k_,fr,hf in(('gras0',.5,1.),('gras1',.28,1.1),('gras2',.17,.9),('gras3',.05,1.25))]
+        print('gras',naam,len(T_))
+    vol,rand=tegels(.5,0,GAZON[0],60); zet_('tegels',vol,.5,*GAZON[1:]); kl=[]
+    for a,b in rand:
+        for i_ in range(4):
+            for j_ in range(4):
+                x_,y_=a-.1875+i_*.125,b-.1875+j_*.125; m=hoek_(x_,y_)
+                if m and sum(bool(hoek_(x_+p_*.0625,y_+q_*.0625)) for p_ in(-1,1) for q_ in(-1,1))>1: kl.append((x_,y_,m))
+    zet_('rand',kl,.125,GAZON[1]//16,*GAZON[2:]); far,rf=tegels(1.6,GAZON[0]+.2,*((95,125) if pos[2]>12 else (70,62))); zet_('ver',far,1.6,5200,.06,.17,.0045); kf=[(x_,y_,m) for a,b in rf if math.hypot(a-O2[0],b-O2[1])<GAZON[0]*1.6 for i_ in(-1,0,1) for j_ in(-1,0,1) for x_,y_ in[(a+i_*.5333,b+j_*.5333)] for m in[hoek_(x_,y_)] if m and sum(bool(hoek_(x_+p_*.25,y_+q_*.25)) for p_ in(-1,1) for q_ in(-1,1))>2]; zet_('ver rand',kf,.5333,580,.06,.17,.0045)
+    q=[(a+rng.uniform(-.2,.2),b+rng.uniform(-.2,.2)) for a,b,_ in vol if rng.random()<.35 for _ in range(3)]; t_=np.arange(8)*math.pi/4; v=np.r_[np.c_[np.cos(t_)*.011,np.sin(t_)*.011,np.full(8,GAZON[3])],[[0,0,GAZON[3]+.004]]]; mm=[]
+    for x_,y_ in q:
+        m=raak(x_,y_)
+        if m: mm.append(rot(rng.uniform(0,6),rng.uniform(.8,1.3),x_,y_,m[0]))
+    if mm: obj('madelief',v,np.array([[i,(i+1)%8,8] for i in range(8)]),'madelief',mm)
 # ---------------------------------------------------------------- lucht: Nishita, met wolken in beeld
 w=bpy.data.worlds.new('w'); sc.world=w; w.use_nodes=True; nt=w.node_tree; bg=nt.nodes['Background']; s=nt.nodes.new('ShaderNodeTexSky')
 s.sky_type='NISHITA'; s.sun_elevation=math.radians(A.zon[1]); s.sun_rotation=math.radians(A.zon[0]); s.sun_size=math.radians(.9); s.sun_intensity=.75; s.air_density=1.; s.dust_density=1.2   # kompasrichting: 0=N, 90=O
@@ -131,4 +179,4 @@ no=nw('ShaderNodeTexNoise'); no.inputs['Scale'].default_value=.62; no.inputs['De
 mx=nw('ShaderNodeMix'); mx.data_type='RGBA'; nt.links.new(mr.outputs[0],mx.inputs[0]); nt.links.new(s.outputs[0],mx.inputs[6]); mx.inputs[7].default_value=(7.2,7.5,8.0,1); lp=nw('ShaderNodeLightPath'); m2=nw('ShaderNodeMix'); m2.data_type='RGBA'; nt.links.new(lp.outputs['Is Diffuse Ray'],m2.inputs[0]); nt.links.new(mx.outputs[2],m2.inputs[6]); nt.links.new(s.outputs[0],m2.inputs[7])
 nt.links.new(m2.outputs[2],bg.inputs[0]); bg.inputs[1].default_value=.13
 c=bpy.data.cameras.new('c'); o=bpy.data.objects.new('c',c); sc.collection.objects.link(o); sc.camera=o; o.location=pos; o.rotation_euler=(Vector(doel)-Vector(pos)).to_track_quat('-Z','Y').to_euler(); c.sensor_fit='VERTICAL'; c.angle=math.radians(hoek); c.clip_end=2000
-x,y=map(int,A.formaat.split('x')); sc.render.resolution_x=x; sc.render.resolution_y=y; sc.render.engine='CYCLES'; sc.cycles.samples=A.samples; sc.cycles.use_denoising=True; sc.cycles.max_bounces=6; sc.view_settings.view_transform='AgX'; sc.view_settings.look='AgX - Medium High Contrast'; sc.view_settings.exposure=A.licht; sc.render.filepath=A.uit or R+'/renders/%s.png'%A.camera; bpy.ops.render.render(write_still=True)
+x,y=map(int,A.formaat.split('x')); sc.render.resolution_x=x; sc.render.resolution_y=y; sc.render.engine='CYCLES'; sc.cycles.samples=A.samples; sc.cycles.use_denoising=True; sc.cycles.max_bounces=6; sc.cycles.transparent_max_bounces=12; sc.view_settings.view_transform='AgX'; sc.view_settings.look='AgX - Medium High Contrast'; sc.view_settings.exposure=A.licht; sc.render.filepath=A.uit or R+'/renders/%s.png'%A.camera; bpy.ops.render.render(write_still=True)
